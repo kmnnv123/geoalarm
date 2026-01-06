@@ -294,9 +294,9 @@ function clearDropoff({ clearInput = false } = {}) {
 }
 
 function clearAllInputsAndReset() {
-  pickupEl.value = '';
+  pickupEl.value = 'Current location';
   dropoffEl.value = '';
-  selectedPickup = null;
+  selectedPickup = { lat: start?.lat ?? 0, lon: start?.lon ?? 0, displayName: 'Current location' };
   selectedDropoff = null;
   clearSuggestions(pickupSuggestionsEl);
   clearSuggestions(dropoffSuggestionsEl);
@@ -602,6 +602,10 @@ function startLiveLocationWatch() {
 
       recordGeoFix(lat, lon, accuracy);
 
+      // Don’t let live GPS updates fight the progress slider simulation.
+      const isSimulating = Boolean(routeTrack) && !progressEl.disabled && !progressRowEl.hidden;
+      if (isSimulating) return;
+
       start = { lat, lon, accuracy: Number.isFinite(accuracy) ? accuracy : null };
       if (selectedPickup?.displayName === 'Current location') {
         selectedPickup.lat = lat;
@@ -610,11 +614,8 @@ function startLiveLocationWatch() {
 
       upsertStartMarker(lat, lon, start.accuracy);
 
-      // Don’t fight the simulation slider; only follow during real GPS movement.
-      const isSimulating = Boolean(routeTrack) && !progressEl.disabled && !progressRowEl.hidden;
-      if (!isSimulating) {
-        followStartMarker(lat, lon);
-      }
+      // Follow during real GPS movement.
+      followStartMarker(lat, lon);
     },
     () => {
       // Silent failure; one-shot location already worked or user denied later.
@@ -744,15 +745,6 @@ function renderDropoffQuickActions() {
 
   dropoffSuggestionsEl.hidden = false;
 }
-
-// If the input is already focused, a second tap won't fire focus.
-// So we also reopen dropdowns on pointerdown when appropriate.
-pickupEl.addEventListener('pointerdown', () => {
-  const q = pickupEl.value.trim();
-  if (q.length === 0 && pickupSuggestionsEl.hidden) {
-    renderPickupQuickActions();
-  }
-});
 
 dropoffEl.addEventListener('pointerdown', () => {
   const q = dropoffEl.value.trim();
@@ -1145,7 +1137,6 @@ async function ensureStart() {
 async function handleRouteSubmit(e) {
   e.preventDefault();
 
-  const pickupText = pickupEl.value.trim();
   const dropoffText = dropoffEl.value.trim();
   if (!dropoffText) return;
 
@@ -1155,19 +1146,10 @@ async function handleRouteSubmit(e) {
     clearSuggestions(pickupSuggestionsEl);
     clearSuggestions(dropoffSuggestionsEl);
 
-    let startPoint;
-    if (!pickupText) {
-      startPoint = await ensureStart();
-    } else if (selectedPickup && pickupText === selectedPickup.displayName) {
-      startPoint = { lat: selectedPickup.lat, lon: selectedPickup.lon };
-      if (selectedPickup.displayName !== 'Current location') stopLiveLocationWatch();
-    } else {
-      const p = await geocodePlace(pickupText);
-      selectedPickup = p;
-      startPoint = { lat: p.lat, lon: p.lon };
-      stopLiveLocationWatch();
-      start = { lat: p.lat, lon: p.lon, accuracy: null };
-    }
+    // Start is always the current location.
+    pickupEl.value = 'Current location';
+    const startPoint = await ensureStart();
+    selectedPickup = { lat: startPoint.lat, lon: startPoint.lon, displayName: 'Current location' };
 
     const dest = (selectedDropoff && dropoffText === selectedDropoff.displayName)
       ? selectedDropoff
@@ -1263,6 +1245,13 @@ dropoffEl.addEventListener('dblclick', () => {
   setStatus('Dropoff cleared.');
 });
 
+// Start location is always current location; keep this field display-only.
+pickupEl.value = 'Current location';
+pickupEl.readOnly = true;
+pickupEl.addEventListener('focus', () => {
+  pickupEl.blur();
+});
+
 function wireAutocomplete(inputEl, listEl, setSelected, onSelected) {
   inputEl.addEventListener('input', () => {
     setSelected(null);
@@ -1341,8 +1330,6 @@ function wireAutocomplete(inputEl, listEl, setSelected, onSelected) {
     clearSuggestions(listEl);
   });
 }
-
-wireAutocomplete(pickupEl, pickupSuggestionsEl, (v) => { selectedPickup = v; }, null);
 wireAutocomplete(dropoffEl, dropoffSuggestionsEl, (v) => { selectedDropoff = v; }, () => {
   // Uber-like: selecting a dropoff immediately routes.
   formEl.requestSubmit();
